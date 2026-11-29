@@ -1,0 +1,80 @@
+# drain-scan GitHub Action self-test (the demo): runs this repository's action (`uses: ./`) on the
+# public wallet-harness corpus and asserts both sides - it must FAIL on a known-vulnerable fixture
+# and PASS on a known-safe one - plus SARIF output and the compile-error contract.
+name: action-selftest
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  selftest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          path: drain-scan
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: secrypta/wallet-harness
+          ref: main
+          path: wallet-harness
+      - name: Vulnerable fixture (must fail)
+        id: vuln
+        continue-on-error: true
+        uses: ./drain-scan
+        with:
+          root: wallet-harness
+          path: wallet-harness/fixtures/delegatecall-hijack/b-incident/BybitSafeClone.sol
+          sarif: "false"
+
+      - name: Safe fixture (must pass)
+        id: safe
+        uses: ./drain-scan
+        with:
+          root: wallet-harness
+          path: wallet-harness/fixtures/vendor/solady-accounts/accounts/ERC4337.sol
+
+      - name: Assert verdicts
+        env:
+          VULN_OUTCOME: ${{ steps.vuln.outcome }}
+          VULN_FINDINGS: ${{ steps.vuln.outputs.findings }}
+          VULN_HIGHEST: ${{ steps.vuln.outputs.highest-severity }}
+          SAFE_FINDINGS: ${{ steps.safe.outputs.findings }}
+        run: |
+          set -e
+          [ "$VULN_OUTCOME" = "failure" ] || { echo "::error::vulnerable fixture did not fail the step"; exit 1; }
+          [ "${VULN_FINDINGS:-0}" -gt 0 ] || { echo "::error::no findings on the vulnerable fixture"; exit 1; }
+          [ "$VULN_HIGHEST" = "high" ] || { echo "::error::expected highest-severity high, got $VULN_HIGHEST"; exit 1; }
+          [ "$SAFE_FINDINGS" = "0" ] || { echo "::error::findings on the safe fixture"; exit 1; }
+          echo "ok: vulnerable -> fail ($VULN_FINDINGS findings, $VULN_HIGHEST); safe -> pass (0 findings)"
+
+      - name: fail-on none reports but does not fail
+        id: none
+        uses: ./drain-scan
+        with:
+          root: wallet-harness
+          path: wallet-harness/fixtures/delegatecall-hijack/b-incident/BybitSafeClone.sol
+          fail-on: none
+
+      - name: Compile error is not "clean" (must exit 2)
+        id: cerr
+        continue-on-error: true
+        uses: ./drain-scan
+        with:
+          root: drain-scan/validate/selftest-broken
+          path: drain-scan/validate/selftest-broken
+
+      - name: Assert fail-on / compile-error contract
+        env:
+          NONE_FINDINGS: ${{ steps.none.outputs.findings }}
+          CERR_OUTCOME: ${{ steps.cerr.outcome }}
+        run: |
+          set -e
+          [ "${NONE_FINDINGS:-0}" -gt 0 ] || { echo "::error::fail-on none hid the findings"; exit 1; }
+          [ "$CERR_OUTCOME" = "failure" ] || { echo "::error::a non-compiling tree passed as clean"; exit 1; }
+          echo "ok: fail-on none reports without failing; a compile error fails the step"

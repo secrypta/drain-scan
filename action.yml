@@ -1,0 +1,84 @@
+name: drain-scan
+description: Static wallet-drain linter for Solidity (R1-R15). Precision-first; a clean result is not an audit.
+author: secrypta
+branding:
+  icon: shield
+  color: gray-dark
+
+inputs:
+  path:
+    description: File or directory to scan, relative to the repository root.
+    default: "."
+  root:
+    description: >-
+      Project root used to resolve imports (foundry.toml [profile.default] remappings,
+      remappings.txt, node_modules / lib). Relative to the repository root.
+    default: "."
+  exclude:
+    description: >-
+      Comma- or newline-separated globs to skip, relative to `path`
+      (`dir`, `dir/` and `dir/**` skip the whole subtree).
+    default: "lib/**,node_modules/**,test/**,script/**"
+  remappings:
+    description: Optional extra remappings file (one prefix=target per line), relative to the repository root.
+    default: ""
+  fail-on:
+    description: Lowest severity that fails the step - high | medium | low | none.
+    default: high
+  sarif:
+    description: >-
+      true = also write drain-scan.sarif and upload it to code scanning
+      (the calling job needs `permissions: security-events: write`).
+    default: "false"
+  on-compile-error:
+    description: >-
+      fail (default) = a file that does not compile fails the step (exit 2), because it got no
+      verdict; warn = report findings anyway and list the files that were not analyzed.
+    default: fail
+
+outputs:
+  findings:
+    description: Number of findings.
+    value: ${{ steps.scan.outputs.findings }}
+  highest-severity:
+    description: high | medium | low | none.
+    value: ${{ steps.scan.outputs.highest-severity }}
+  sarif-file:
+    description: Path of the SARIF file (only when sarif is true).
+    value: ${{ steps.scan.outputs.sarif-file }}
+
+runs:
+  using: composite
+  steps:
+    - name: Check runner platform
+      shell: bash
+      run: |
+        if [ "${{ runner.os }}" != "Linux" ] || [ "${{ runner.arch }}" != "X64" ]; then
+          echo "::error title=drain-scan::drain-scan runs on Linux x64 runners only (got ${{ runner.os }} ${{ runner.arch }}); use runs-on: ubuntu-latest"
+          exit 2
+        fi
+
+    - name: Set up Python
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+      with:
+        python-version: "3.12"
+
+    - name: Run drain-scan
+      id: scan
+      shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_ROOT: ${{ inputs.root }}
+        INPUT_EXCLUDE: ${{ inputs.exclude }}
+        INPUT_REMAPPINGS: ${{ inputs.remappings }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+        INPUT_SARIF: ${{ inputs.sarif }}
+        INPUT_ON_COMPILE_ERROR: ${{ inputs.on-compile-error }}
+      run: python3 -I "$GITHUB_ACTION_PATH/action/run.py"
+
+    - name: Upload SARIF
+      if: ${{ always() && inputs.sarif == 'true' && steps.scan.outputs.sarif-file != '' }}
+      uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934  # v4.39.5
+      with:
+        sarif_file: ${{ steps.scan.outputs.sarif-file }}
+        category: drain-scan

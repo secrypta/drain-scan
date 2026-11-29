@@ -65,17 +65,19 @@ def identifier_name(node):
 class SourceFile:
     """One compiled source: its SourceUnit AST plus the bytes (for line resolution)."""
 
-    def __init__(self, name, index, ast):
+    def __init__(self, name, index, ast, base_path=None):
         self.name = name
         self.index = index
         self.ast = ast
         self._text = None
+        # scan --root: solc reports root-relative source names; read them from the root.
+        self._read_path = os.path.join(base_path, name) if base_path and not os.path.isabs(name) else name
 
     @property
     def text(self):
         if self._text is None:
             try:
-                with open(self.name, "rb") as fh:
+                with open(self._read_path, "rb") as fh:
                     self._text = fh.read()
             except OSError:
                 self._text = b""
@@ -218,6 +220,7 @@ class Unit:
         """Build a Unit from core.compile.compile_source() output (combined-json)."""
         source_list = data.get("sourceList")
         src_map = data.get("sources", {})
+        base_path = data.get("_base_path")
         if not source_list:
             source_list = list(src_map.keys())
         sources = []
@@ -226,7 +229,7 @@ class Unit:
             ast = obj.get("AST")
             if ast is None:
                 continue
-            sources.append(SourceFile(name, idx, ast))
+            sources.append(SourceFile(name, idx, ast, base_path))
         return cls(sources)
 
     @property
