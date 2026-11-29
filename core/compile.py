@@ -249,13 +249,19 @@ def _solc_version(binp):
 
 # ------------------------------- compile -------------------------------
 
-def compile_source(sol_path, allow_paths=None, solc=None, timeout=180):
+def compile_source(sol_path, allow_paths=None, solc=None, timeout=180, project=None):
     """Compile one .sol file with solc and return the combined-json dict (with the AST).
 
     allow_paths: passed to solc --allow-paths so the file's relative imports (vendored OZ,
     Permit2, etc.) resolve. solc: an explicit binary (bypasses pragma selection); otherwise the
     binary is chosen from the file's pragma (see module docstring), defaulting to the first
     `solc` on PATH. Raises CompileError on any failure (never returns a partial AST silently).
+
+    project: an optional core.project.Project (scan --root). When given, solc also gets
+    --base-path <root>, --include-path for node_modules / lib (solc >= 0.8.8) and the project's
+    remappings, --allow-paths is the project root, and the returned dict records the base path
+    under "_base_path" so source names (now root-relative) resolve. When None (the default) the
+    solc command line is exactly the one used before project support existed.
     """
     sol_path = os.path.abspath(sol_path)
     if not os.path.isfile(sol_path):
@@ -275,7 +281,17 @@ def compile_source(sol_path, allow_paths=None, solc=None, timeout=180):
         solc_bin = _solc_for_pragma(text, default_bin)
 
     cmd = [solc_bin, "--combined-json", "ast"]
-    if allow_paths:
+    if project is not None:
+        if not (os.path.realpath(sol_path) + os.sep).startswith(project.root + os.sep):
+            raise CompileError(f"source is outside the project root: {sol_path}")
+        cmd += ["--base-path", project.root]
+        ver = _solc_version(solc_bin)
+        if project.include_paths and ver and _vtuple(ver) >= (0, 8, 8):  # --include-path: 0.8.8+
+            for ip in project.include_paths:
+                cmd += ["--include-path", ip]
+        cmd += ["--allow-paths", project.root]
+        cmd += list(project.remappings)
+    elif allow_paths:
         cmd += ["--allow-paths", allow_paths]
     cmd.append(sol_path)
     try:
@@ -295,6 +311,8 @@ def compile_source(sol_path, allow_paths=None, solc=None, timeout=180):
     if not data.get("sources"):
         raise CompileError(f"solc produced no AST for {sol_path}")
     _assert_compact_ast(data["sources"], sol_path)
+    if project is not None:
+        data["_base_path"] = project.root
     return data
 
 

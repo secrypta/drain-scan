@@ -15,11 +15,13 @@ not yet ported to the core are skipped at scan time but still enrich a hit if on
 
 Usage:
     scan <path> [--format pretty|json|sarif|html] [--rules <rules.tsv>] [--allow-paths <dir>]
+                [--root <dir> [--remappings <file>]] [--exclude <glob>]...
                 [--no-fail] [--color auto|always|never]
     scan --list-rules | --explain R<N> | --version    (introspection; no path needed)
 Exit code: non-zero if any finding (so it gates CI), unless --no-fail. See `scan --help`.
 """
 import argparse
+import fnmatch
 import glob
 import importlib.util
 import inspect
@@ -34,6 +36,7 @@ if REPO_ROOT not in sys.path:
     sys.path.insert(0, REPO_ROOT)
 
 from core import compile as core_compile  # noqa: E402
+from core import project as core_project  # noqa: E402
 from core.ast import Unit  # noqa: E402
 from core.detector import Detector  # noqa: E402
 
@@ -125,12 +128,27 @@ def _core_covered_rule_ids(rules):
     return {rid for rid, _ in _load_core_rules(rules)}
 
 
-def _targets_for(path):
-    """A single .sol -> [it]; a directory -> every .sol under it (each compiled on its own)."""
+def _excluded(target, base, patterns):
+    """`dir`, `dir/` and `dir/**` exclude the whole subtree; anything else is an fnmatch glob."""
+    rel = os.path.relpath(target, base).replace(os.sep, "/")
+    for p in patterns:
+        p = p.strip().rstrip("/")
+        if p.endswith("/**"):
+            p = p[:-3]
+        if p and (fnmatch.fnmatch(rel, p) or rel.startswith(p + "/")):
+            return True
+    return False
+
+
+def _targets_for(path, exclude=None):
+    """A single .sol -> [it]; a directory -> every .sol under it (each compiled on its own),
+    minus files matching an --exclude glob (relative to the scanned directory)."""
     if os.path.isfile(path):
         return [path]
     if os.path.isdir(path):
         targets = sorted(glob.glob(os.path.join(path, "**", "*.sol"), recursive=True))
+        if exclude:
+            targets = [t for t in targets if not _excluded(t, path, exclude)]
         if not targets:
             print(f"error: no .sol files under {path}", file=sys.stderr)
             raise SystemExit(2)
@@ -139,7 +157,7 @@ def _targets_for(path):
     raise SystemExit(2)
 
 
-def run_core(path, rules, allow_paths):
+def run_core(path, rules, allow_paths, project=None, exclude=None):
     """Compile each target with solc and run every loaded core detector.
 
     Returns (findings, skipped): `findings` is the list of enriched hits; `skipped` lists files
@@ -152,7 +170,7 @@ def run_core(path, rules, allow_paths):
     detectors = _load_core_rules(rules)
     if not detectors:
         return [], []
-    targets = _targets_for(path)
+    targets = _targets_for(path, exclude)
 
     # Default solc --allow-paths: a DIRECTORY scan allows the scanned dir root, so intra-tree and
     # vendored relative imports (e.g. ../../vendor/oz/...) resolve across files; a single file
@@ -166,7 +184,7 @@ def run_core(path, rules, allow_paths):
     for target in targets:
         ap = allow_paths or default_ap or "."
         try:
-            data = core_compile.compile_source(target, allow_paths=ap)
+            data = core_compile.compile_source(target, allow_paths=ap, project=project)
             unit = Unit.from_compile(data)
         except Exception as exc:
             first = (str(exc).splitlines() or [type(exc).__name__])[0]
@@ -603,6 +621,15 @@ def main():
     ap.add_argument("--rules", default=os.path.join(REPO_ROOT, "rules.tsv"),
                     help="rule registry TSV (default: bundled rules.tsv)")
     ap.add_argument("--allow-paths", default=None, help="solc --allow-paths for single-file scans")
+    ap.add_argument("--root", default=None,
+                    help="project root: resolve imports via its remappings (foundry.toml "
+                         "[profile.default], remappings.txt) and node_modules / lib include paths; "
+                         "every path must stay inside the root")
+    ap.add_argument("--remappings", default=None,
+                    help="extra remappings file (one prefix=target per line); needs --root")
+    ap.add_argument("--exclude", action="append", default=[], metavar="GLOB",
+                    help="skip .sol files matching GLOB, relative to the scanned directory "
+                         "(repeatable), e.g. --exclude 'lib/**' --exclude 'test/**'")
     ap.add_argument("--no-fail", action="store_true", help="exit 0 even if findings are reported")
     ap.add_argument("--color", choices=["auto", "always", "never"], default="auto",
                     help="colorize pretty output (default: auto - a terminal only)")
@@ -641,7 +668,18 @@ def main():
         print(f"error: path not found: {args.path}", file=sys.stderr)
         return 2
 
-    findings, skipped = run_core(args.path, rules, args.allow_paths)
+    project = None
+    if args.remappings and not args.root:
+        print("error: --remappings needs --root", file=sys.stderr)
+        return 2
+    if args.root:
+        try:
+            project = core_project.load_project(args.root, args.remappings)
+            project.check_target(args.path)
+        except core_project.ProjectError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+    findings, skipped = run_core(args.path, rules, args.allow_paths, project, args.exclude)
     # Core is authoritative over the syntactic Semgrep cross-check: keep a Semgrep hit only for
     # a rule that has no core detector (today: none). This stops a syntactic variant (e.g. R10')
     # from raising a verdict the precise core detector suppressed - such as an authority-gated

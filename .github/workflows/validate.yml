@@ -94,3 +94,9 @@ jobs:
           # Known-safe fixture: must be clean and exit zero (set -e catches a non-zero exit).
           "$SCAN" "$safe" --allow-paths .
           echo "ok: scan stayed silent on the safe fixture (exit 0)"
+
+      - name: Compile-path handling tests (scan --root, remappings, path safety)
+        run: |
+          set -euo pipefail
+          . .venv/bin/activate
+          python3 validate/test_project_paths.py

@@ -176,6 +176,67 @@ Exit code is non-zero when anything is flagged, so `scan` doubles as a CI gate. 
 is joined to [`rules.tsv`](rules.tsv) - the single enrichment registry - so every rule reads
 the same way. A clean scan is **not** a security guarantee (see *Scope & honesty*).
 
+Imports through remappings or `node_modules` (a real Foundry / Hardhat project): pass the project
+root. drain-scan then reads `foundry.toml` `[profile.default] remappings` and `remappings.txt`, adds
+`node_modules/` and `lib/` as include paths, and refuses any remapping, symlink or target that
+leaves the root. Forge's automatic `lib/*` remappings are not inferred - list them in
+`remappings.txt` (`forge remappings > remappings.txt`). Compile-path handling only: detectors,
+rules and verdicts are unchanged.
+
+```bash
+scan src --root . --exclude 'test/**'       # Foundry project, remapped imports resolved
+scan src --root . --remappings ci/remap.txt # plus an extra remappings file
+```
+
+## Use in CI
+
+drain-scan ships as a GitHub Action (`action.yml`, composite, Linux x64 runners). It downloads only
+the official solc release binaries it needs, pinned by sha256 in
+[`action/solc-linux-amd64.sha256`](action/solc-linux-amd64.sha256) (every 0.8.x release), and runs
+the core engine. Compiler choice per file: solc 0.8.24 (the CLI default) when the file's pragma
+allows it, otherwise the highest pinned 0.8.x the pragma allows; a pragma no pinned 0.8.x
+satisfies (for example `^0.7.6`) stops the step with exit 2 - there is no silent fallback. No telemetry, no other network
+access, no secrets.
+
+```yaml
+# .github/workflows/drain-scan.yml
+name: drain-scan
+on: [push, pull_request]
+permissions:
+  contents: read
+  # security-events: write   # only if you set sarif: "true"
+jobs:
+  drain-scan:
+    runs-on: ubuntu-latest   # Linux x64 only
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: secrypta/drain-scan@<tag>          # or pin the full commit SHA: secrypta/drain-scan@<sha>
+        with:
+          path: src          # file or directory to scan
+          fail-on: high      # high | medium | low | none
+          sarif: "false"     # "true" = findings in the Security tab (needs security-events: write)
+```
+
+| input | default | meaning |
+|---|---|---|
+| `path` | `.` | file or directory to scan, relative to the repository |
+| `root` | `.` | project root for remappings / include paths |
+| `exclude` | `lib/**,node_modules/**,test/**,script/**` | globs to skip, relative to `path` |
+| `remappings` | — | extra remappings file |
+| `fail-on` | `high` | lowest severity that fails the step |
+| `sarif` | `false` | also write and upload `drain-scan.sarif` |
+| `on-compile-error` | `fail` | `warn` = report anyway and list the files that were not analyzed |
+
+Exit codes: **0** = no finding at or above `fail-on`; **1** = threshold reached; **2** = tool,
+input or compile error. A file that does not compile got no verdict, so it is never reported as
+clean: by default it fails the step with exit 2. Outputs: `findings`, `highest-severity`,
+`sarif-file`. The job summary lists findings and tool / solc versions only.
+
+drain-scan is a **precision-first linter for declared wallet-drain policy**, not an audit: a clean
+result is not a security guarantee. The action is exercised on every push by
+[`.github/workflows/action-selftest.yml`](.github/workflows/action-selftest.yml) - it must fail on a
+known-vulnerable fixture and pass on a known-safe one from the public wallet-harness corpus.
+
 ## Scope & honesty
 
 **Scope.** drain-scan is a static linter for on-chain wallet/account *policy* - what the
