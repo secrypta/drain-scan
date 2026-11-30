@@ -1,6 +1,9 @@
 # drain-scan
 
 [![validate](https://github.com/secrypta/drain-scan/actions/workflows/validate.yml/badge.svg)](https://github.com/secrypta/drain-scan/actions/workflows/validate.yml)
+[![GitHub Marketplace](https://img.shields.io/badge/Marketplace-drain--scan-2ea44f?logo=github)](https://github.com/marketplace/actions/drain-scan)
+[![release](https://img.shields.io/github/v/release/secrypta/drain-scan)](https://github.com/secrypta/drain-scan/releases/latest)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 > Narrow by design.
 
