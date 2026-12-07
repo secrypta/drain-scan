@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Toolchain pre-flight verifier (CLAUDE.md §Toolchain). Run this AFTER any venv rebuild and
+# Toolchain pre-flight verifier. Run this AFTER any venv rebuild and
 # BEFORE validate/all.sh / zero_fp_probe.sh.
 #
 # It guards the VM against the fork-bomb that froze it (VM-freeze #4, 2026-11-20): a corrupt

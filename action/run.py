@@ -217,7 +217,7 @@ def main():
     lines = ["### drain-scan", "",
              f"{cli._TOOL_NAME} {cli._VERSION} · solc {', '.join(sorted(need, key=vkey))} · "
              f"fail-on `{fail_on}`", "",
-             f"**{len(findings)} finding(s)** — high {tally['high']}, medium {tally['medium']}, "
+             f"**{len(findings)} finding(s)**: high {tally['high']}, medium {tally['medium']}, "
              f"low {tally['low']}; {len(skipped)} file(s) not compiled", ""]
     if findings:
         lines += ["| rule | severity | vector | location |", "|---|---|---|---|"]

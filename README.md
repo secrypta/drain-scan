@@ -225,7 +225,7 @@ jobs:
 | `path` | `.` | file or directory to scan, relative to the repository |
 | `root` | `.` | project root for remappings / include paths |
 | `exclude` | `lib/**,node_modules/**,test/**,script/**` | globs to skip, relative to `path` |
-| `remappings` | — | extra remappings file |
+| `remappings` | (none) | extra remappings file |
 | `fail-on` | `high` | lowest severity that fails the step |
 | `sarif` | `false` | also write and upload `drain-scan.sarif` |
 | `on-compile-error` | `fail` | `warn` = report anyway and list the files that were not analyzed |
